@@ -599,9 +599,9 @@ Left pane sections:
 Right pane behavior:
 - Language: shows the current UI language with the active choice highlighted.
   `Enter` toggles between `En` (canonical, default) and `Ja` on the Settings
-  tab. The change is persisted immediately — `toggle_language` sets
-  `save_request` and the main loop consumes it on the next tick to invoke
-  `SaveManager::save`.
+  tab. The change is persisted immediately — `toggle_language` sets the
+  shared `dirty` flag, and `SaveManager::save` runs immediately after the
+  key event has been handled (see "Auto-save triggers (Issue #92)" below).
 
 ### Curion display-name formatting (Issue #63)
 
@@ -677,3 +677,5 @@ the active `Language`:
 - Format: JSON (serde_json serialization)
 - Multi-profile support via `--profile` CLI argument
 - Duplicate connection prevention per profile
+
+**Auto-save triggers (Issue #92):** In the TUI, `SaveManager::save` (`src/save.rs`) is not called by the mutation sites themselves; instead they set the shared `App::dirty` flag (`src/ui.rs`), which is set by exactly these events: curion generation in `generate_curion_internal` (covering manual Space generation, the periodic GUID-timer generation in `on_tick`, and each hourly auto-draw), synthesis success and high-risk synthesis failure in `handle_synthesis_enter` (depending on the failure mode, a high-risk failure may lose ingredients and/or produce a salvage curion; even a `NoLoss` failure, with neither ingredient loss nor salvage, sets `dirty` because `discover_recipe` may have updated the recipe's discovered state before the risk roll) — but not `DiscoveryFailed` or `NoRecipe` outcomes, which mutate no persisted state — equip/unequip in `handle_equip_toggle`, an achievement-reward claim attempt on the Achievements tab in `handle_enter`, a language toggle in `toggle_language` on the Settings tab, a daily-mission auto-claim in `flush_daily_mission_rewards` (only when at least one mission is actually claimed), and the `last_auto_draw_at` update in `on_tick` after pending auto-draws are applied; continuous tick changes such as play-time accumulation, SAN decay, and Rare cooldown progress deliberately do not set `dirty` and are covered by the startup and exit saves instead. The actual save runs in `run_app` (`src/main.rs`) at two points: immediately after a key event has been handled, if `dirty` is set, and again after each `on_tick` call (on the 250 ms tick), if `dirty` is set — in both cases calling `SaveManager::save` once and then clearing `dirty` to `false`, so key-event mutations are persisted without waiting for the next tick and tick-driven mutations (GUID generation, auto-draw) are persisted without waiting for a key press. A startup save does exist: `run_tui` (`src/main.rs`) unconditionally calls `SaveManager::save` once right after loading the game state (after `process_login`, expired-curion pruning, and `last_auto_draw_at` initialisation, before the terminal is set up and before `App` is created, so `App::new` still starts with `dirty = false`), and `run_tui` likewise saves unconditionally once more on exit after `run_app` returns.
