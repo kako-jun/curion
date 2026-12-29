@@ -2610,4 +2610,284 @@ mod tests {
         assert!(curion.expires_at().is_none());
         assert!(!curion.is_expired(dt(2026, 5, 1)));
     }
+
+    // -----------------------------------------------------------------
+    // Issue #91 レビュー (should): refresh_achievement_progress の振り分け
+    //
+    // category / rarity の「一致」判定の実体は achievement.rs の target 抽出
+    // ではなく、ここ (player.rs) の振り分けにある:
+    //   RarityCount    -> Player::count_by_rarity
+    //   CategoryCount  -> Player::count_by_category
+    //   SpecificNoun   -> Player::count_by_noun
+    //   TotalCount     -> Player::total_acquired
+    //   ConsecutiveLogin -> consecutive_login_days
+    //   PlayTime       -> total_play_time / 60
+    //   CategoryComplete / AllCategoriesComplete / LuckyStreak /
+    //   HourlyAcquisition -> 手動更新に落ちて自動では進まない (current = 0)
+    // 振り分けを取り違えると (例: RarityCount が total を見る、CategoryComplete
+    // が count_by_category で自動解除される) 各テストが落ちる形で検証する。
+    // -----------------------------------------------------------------
+
+    use crate::achievement::{Achievement, AchievementType};
+
+    /// 振り分けテスト用 Curion (noun / category / rarity を指定する)。
+    fn dispatch_curion(noun: &str, category: Category, rarity: Rarity) -> Curion {
+        Curion::new(
+            uuid::Uuid::new_v4(),
+            noun.to_string(),
+            category,
+            rarity,
+            50.0,
+            50.0,
+        )
+    }
+
+    /// 任意の実績セットを持つ GameState を組む (合成マネージャは空でよいが、
+    /// 既存テストの流儀に合わせて埋め込みレシピから構築する)。
+    fn dispatch_state(achievements: Vec<Achievement>) -> GameState {
+        use crate::synthesis::{RecipeDatabase, SynthesisManager};
+
+        let recipe_db = RecipeDatabase::load_embedded().expect("load recipes");
+        GameState {
+            player: Player::new(),
+            achievement_manager: AchievementManager::new_for_test(achievements),
+            synthesis_manager: SynthesisManager::new(recipe_db),
+            language: crate::i18n::Language::default(),
+        }
+    }
+
+    fn dispatch_achievement(id: &str, ty: AchievementType) -> Achievement {
+        Achievement::new(
+            id.to_string(),
+            id.to_string(),
+            id.to_string(),
+            ty,
+            0,
+            None,
+            "🧪".to_string(),
+        )
+    }
+
+    #[test]
+    fn test_refresh_dispatches_rarity_count_by_rarity() {
+        let mut state = dispatch_state(vec![
+            dispatch_achievement(
+                "rare_2",
+                AchievementType::RarityCount {
+                    rarity: Rarity::Rare,
+                    count: 2,
+                },
+            ),
+            dispatch_achievement(
+                "epic_2",
+                AchievementType::RarityCount {
+                    rarity: Rarity::Epic,
+                    count: 2,
+                },
+            ),
+        ]);
+        // Rare 2 個・Epic 1 個 (総数 3)。total を見れば両方とも 3 で
+        // 解除されてしまうので、rarity 別の数え分けが分かる。
+        state
+            .player
+            .add_curion(dispatch_curion("a", Category::Concept, Rarity::Rare));
+        state
+            .player
+            .add_curion(dispatch_curion("b", Category::Concept, Rarity::Rare));
+        state
+            .player
+            .add_curion(dispatch_curion("c", Category::Concept, Rarity::Epic));
+
+        let unlocked = state.refresh_achievement_progress();
+
+        let rare = state.achievement_manager.get_progress("rare_2").unwrap();
+        assert_eq!(
+            rare.current, 2,
+            "RarityCount(Rare) は Rare の数だけを数える"
+        );
+        assert!(rare.unlocked);
+        let epic = state.achievement_manager.get_progress("epic_2").unwrap();
+        assert_eq!(epic.current, 1, "RarityCount(Epic) に Rare は数えられない");
+        assert!(!epic.unlocked);
+        assert_eq!(unlocked, vec!["rare_2".to_string()]);
+    }
+
+    #[test]
+    fn test_refresh_dispatches_category_count_by_category() {
+        let mut state = dispatch_state(vec![
+            dispatch_achievement(
+                "animal_2",
+                AchievementType::CategoryCount {
+                    category: Category::Animal,
+                    count: 2,
+                },
+            ),
+            dispatch_achievement(
+                "plant_2",
+                AchievementType::CategoryCount {
+                    category: Category::Plant,
+                    count: 2,
+                },
+            ),
+        ]);
+        // Animal 2 個・Plant 1 個 (総数 3)。
+        state
+            .player
+            .add_curion(dispatch_curion("犬", Category::Animal, Rarity::Common));
+        state
+            .player
+            .add_curion(dispatch_curion("猫", Category::Animal, Rarity::Common));
+        state
+            .player
+            .add_curion(dispatch_curion("花", Category::Plant, Rarity::Common));
+
+        let unlocked = state.refresh_achievement_progress();
+
+        let animal = state.achievement_manager.get_progress("animal_2").unwrap();
+        assert_eq!(
+            animal.current, 2,
+            "CategoryCount(Animal) は Animal の数だけを数える"
+        );
+        assert!(animal.unlocked);
+        let plant = state.achievement_manager.get_progress("plant_2").unwrap();
+        assert_eq!(
+            plant.current, 1,
+            "CategoryCount(Plant) に Animal は数えられない"
+        );
+        assert!(!plant.unlocked);
+        assert_eq!(unlocked, vec!["animal_2".to_string()]);
+    }
+
+    #[test]
+    fn test_refresh_dispatches_specific_noun_by_noun() {
+        let mut state = dispatch_state(vec![
+            dispatch_achievement(
+                "gold_2",
+                AchievementType::SpecificNoun {
+                    noun: "金".to_string(),
+                    count: 2,
+                },
+            ),
+            dispatch_achievement(
+                "dragon_2",
+                AchievementType::SpecificNoun {
+                    noun: "龍".to_string(),
+                    count: 2,
+                },
+            ),
+        ]);
+        // 「金」2 個・「龍」1 個。カテゴリは意図的に混ぜる
+        // (count_by_noun はカテゴリを跨いで名詞で数えるため)。
+        state
+            .player
+            .add_curion(dispatch_curion("金", Category::Element, Rarity::Common));
+        state
+            .player
+            .add_curion(dispatch_curion("金", Category::Object, Rarity::Common));
+        state
+            .player
+            .add_curion(dispatch_curion("龍", Category::Animal, Rarity::Common));
+
+        let unlocked = state.refresh_achievement_progress();
+
+        let gold = state.achievement_manager.get_progress("gold_2").unwrap();
+        assert_eq!(gold.current, 2, "SpecificNoun(金) は「金」の数だけを数える");
+        assert!(gold.unlocked);
+        let dragon = state.achievement_manager.get_progress("dragon_2").unwrap();
+        assert_eq!(dragon.current, 1, "SpecificNoun(龍) に「金」は数えられない");
+        assert!(!dragon.unlocked);
+        assert_eq!(unlocked, vec!["gold_2".to_string()]);
+    }
+
+    #[test]
+    fn test_refresh_dispatches_total_login_and_playtime() {
+        let mut state = dispatch_state(vec![
+            dispatch_achievement("total_3", AchievementType::TotalCount(3)),
+            dispatch_achievement("login_4", AchievementType::ConsecutiveLogin(4)),
+            dispatch_achievement("playtime_120", AchievementType::PlayTime(120)),
+        ]);
+        for _ in 0..3 {
+            state
+                .player
+                .add_curion(dispatch_curion("x", Category::Concept, Rarity::Common));
+        }
+        state.player.consecutive_login_days = 4;
+        // PlayTime は分単位: total_play_time (秒) / 60 で 120 になる値。
+        state.player.total_play_time = 7200;
+
+        state.refresh_achievement_progress();
+
+        // 3 つの現在値 (3 / 4 / 120) は互いに異なるので、振り分けを
+        // 取り違えるとどれかの current が食い違って落ちる。
+        assert_eq!(
+            state
+                .achievement_manager
+                .get_progress("total_3")
+                .unwrap()
+                .current,
+            3,
+            "TotalCount は total_acquired を見る"
+        );
+        assert_eq!(
+            state
+                .achievement_manager
+                .get_progress("login_4")
+                .unwrap()
+                .current,
+            4,
+            "ConsecutiveLogin は consecutive_login_days を見る"
+        );
+        assert_eq!(
+            state
+                .achievement_manager
+                .get_progress("playtime_120")
+                .unwrap()
+                .current,
+            120,
+            "PlayTime は total_play_time / 60 (分) を見る"
+        );
+    }
+
+    #[test]
+    fn test_refresh_leaves_manual_types_at_zero() {
+        // CategoryComplete / AllCategoriesComplete / LuckyStreak /
+        // HourlyAcquisition は自動振り分けの対象外 (手動更新)。
+        // プレイヤー側の統計が十分に溜まっていても refresh では進まない。
+        let mut state = dispatch_state(vec![
+            dispatch_achievement(
+                "complete_animal_dispatch",
+                AchievementType::CategoryComplete(Category::Animal),
+            ),
+            dispatch_achievement(
+                "all_categories_dispatch",
+                AchievementType::AllCategoriesComplete,
+            ),
+            dispatch_achievement("lucky_3", AchievementType::LuckyStreak(3)),
+            dispatch_achievement("hourly_3", AchievementType::HourlyAcquisition(3)),
+        ]);
+        // Animal の Rare を 5 個連続で獲得する。
+        // count_by_category(Animal) = 5、combo_count = 5、
+        // today_acquired = 5 なので、誤って自動振り分けされれば
+        // CategoryComplete (target 1) や LuckyStreak / HourlyAcquisition
+        // (target 3) が進んでしまう条件を揃える。
+        for _ in 0..5 {
+            state
+                .player
+                .add_curion(dispatch_curion("犬", Category::Animal, Rarity::Rare));
+        }
+
+        let unlocked = state.refresh_achievement_progress();
+
+        for id in [
+            "complete_animal_dispatch",
+            "all_categories_dispatch",
+            "lucky_3",
+            "hourly_3",
+        ] {
+            let p = state.achievement_manager.get_progress(id).unwrap();
+            assert_eq!(p.current, 0, "{id} は refresh では自動で進まない");
+            assert!(!p.unlocked, "{id} は refresh では解除されない");
+        }
+        assert!(unlocked.is_empty(), "手動更新型は新規解除に現れない");
+    }
 }

@@ -573,6 +573,26 @@ impl Default for AchievementManager {
     }
 }
 
+/// テスト専用: 任意の実績セットで Manager を組み立てる。
+///
+/// デフォルト実績には CategoryCount / LuckyStreak / HourlyAcquisition が
+/// 含まれないため、`player.rs` 側の `refresh_achievement_progress` の
+/// 振り分けテストがそれらも対象にできるよう、`#[cfg(test)]` 限定で公開する。
+/// 本番コードからは使わない (判定ロジック本体は変更しない)。
+#[cfg(test)]
+impl AchievementManager {
+    pub(crate) fn new_for_test(achievements: Vec<Achievement>) -> Self {
+        let mut manager = Self {
+            achievements: HashMap::new(),
+            progress: HashMap::new(),
+        };
+        for achievement in achievements {
+            manager.register_achievement(achievement);
+        }
+        manager
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,17 +758,9 @@ mod tests {
                 count
             );
         }
-        // rarity が違えば別の条件として区別される (型の等価性)。
-        assert_ne!(
-            AchievementType::RarityCount {
-                rarity: Rarity::Rare,
-                count: 10
-            },
-            AchievementType::RarityCount {
-                rarity: Rarity::Epic,
-                count: 10
-            }
-        );
+        // 注: rarity の区別そのもの (Rare の収集が Epic 実績を進めないこと) は
+        // 型の等価性ではなく判定の検証として、player.rs 側の
+        // `refresh_achievement_progress` 振り分けテストで検証する。
     }
 
     #[test]
@@ -773,17 +785,8 @@ mod tests {
             mgr.get_achievement_target(&AchievementType::AllCategoriesComplete),
             1
         );
-        // category が違えば別の条件として区別される。
-        assert_ne!(
-            AchievementType::CategoryCount {
-                category: Category::Animal,
-                count: 7
-            },
-            AchievementType::CategoryCount {
-                category: Category::Plant,
-                count: 7
-            }
-        );
+        // 注: category の区別そのものは型の等価性ではなく判定の検証として、
+        // player.rs 側の `refresh_achievement_progress` 振り分けテストで検証する。
     }
 
     #[test]
@@ -884,9 +887,13 @@ mod tests {
 
     #[test]
     fn test_progress_target_zero_boundary() {
+        // 【現行挙動を仕様として固定するテスト】挙動を変える意図はない。
         // target = 0 は現行仕様では「最初から達成済み扱い」:
         // ratio は 1.0 を返し、0 >= 0 で is_achievable / 解除が成立する。
-        // この境界を仕様として固定する (将来 0 が紛れ込んでも静かに壊れない)。
+        // 通常の実績登録で target = 0 は生じない退化ケースだが、将来 0 が
+        // 紛れ込んだときに挙動が静かに変わらないよう、現行挙動をここで固定する。
+        // もし target = 0 の扱いを変える場合は、本テストも仕様変更として
+        // 意図的に書き換えること。
         let mut p = AchievementProgress::new("zero".to_string(), 0);
         assert_eq!(p.progress_ratio(), 1.0);
         assert_eq!(p.progress_percentage(), 100);
@@ -922,6 +929,23 @@ mod tests {
         let mut huge = AchievementProgress::new("huge".to_string(), 1);
         huge.update_progress(200);
         assert_eq!(huge.progress_percentage(), 9999);
+    }
+
+    #[test]
+    fn test_progress_percentage_truncates_fraction() {
+        // progress_percentage は (ratio * 100.0) as usize で小数部を切り捨てる。
+        // 四捨五入ではないことを割り切れない比率で直接固定する。
+        let mut p = AchievementProgress::new("t".to_string(), 3);
+        p.update_progress(1);
+        assert_eq!(p.progress_percentage(), 33, "1/3 は 33.33… → 切り捨てで 33");
+
+        p.update_progress(2);
+        assert_eq!(p.progress_percentage(), 66, "2/3 は 66.66… → 切り捨てで 66");
+
+        // 1/6 = 16.66… も四捨五入の 17 ではなく 16 になる。
+        let mut q = AchievementProgress::new("q".to_string(), 6);
+        q.update_progress(1);
+        assert_eq!(q.progress_percentage(), 16, "1/6 は切り捨てで 16");
     }
 
     #[test]
@@ -975,7 +999,7 @@ mod tests {
             ("login_3", 3),
             ("login_101", 101),
             ("playtime_1", 60), // 1 時間 = 60 分で登録される
-            ("playtime_503", 503 * 60),
+            ("playtime_503", 30180),
             ("golden_fever", 10), // SpecificNoun { noun: "金", count: 10 }
             ("dragon_master", 5), // SpecificNoun { noun: "龍", count: 5 }
         ];
@@ -988,10 +1012,21 @@ mod tests {
             assert!(!progress.unlocked, "{id} は初期状態で未解除");
         }
         // 全カテゴリ分の CategoryComplete が target=1 で揃っている。
-        for category in ALL_CATEGORIES {
-            let id = format!("complete_{category:?}").to_lowercase();
+        // ID は本番の組み立て式をなぞらず、期待する文字列をリテラルで書く
+        // (組み立て式が変わればこのテストが落ちて気付けるように)。
+        for id in [
+            "complete_animal",
+            "complete_plant",
+            "complete_color",
+            "complete_object",
+            "complete_concept",
+            "complete_element",
+            "complete_food",
+            "complete_phenomenon",
+            "complete_abstract",
+        ] {
             assert_eq!(
-                mgr.get_progress(&id).map(|p| p.target),
+                mgr.get_progress(id).map(|p| p.target),
                 Some(1),
                 "{id} の target"
             );
