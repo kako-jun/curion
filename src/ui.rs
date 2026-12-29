@@ -1275,10 +1275,8 @@ impl App {
         // Issue #78: [Space] Generate ヒントをクールダウン状態で切替。
         // 生成可能 → key_rare（青）、クールダウン中 → key_gray + 残り秒数表示。
         let now = chrono::Utc::now();
-        let remaining_secs = generate_remaining_seconds(
-            self.game_state.player.last_manual_generate_at,
-            now,
-        );
+        let remaining_secs =
+            generate_remaining_seconds(self.game_state.player.last_manual_generate_at, now);
         let space_generate_spans: [Span<'static>; 2] = if remaining_secs == 0 {
             key_rare("Space", crate::i18n::t("help.generate", lang))
         } else {
