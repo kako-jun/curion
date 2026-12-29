@@ -647,4 +647,517 @@ mod tests {
             }
         }
     }
+
+    // -----------------------------------------------------------------
+    // Issue #91: 判定ロジックの境界テスト拡充
+    //
+    // 対象は achievement.rs に実在する判定だけ:
+    //   - `get_achievement_target` (AchievementType → target の抽出)
+    //   - `AchievementProgress` (update_progress / is_achievable /
+    //     progress_ratio / progress_percentage / remaining / claim_reward)
+    //   - `AchievementManager` (複数実績を同時に持ったときの独立性・集計)
+    // 複合条件 (AND/OR) の AchievementType は現状存在しないので作らない。
+    // 「複合」は、複数 rarity / category の実績が 1 つの Manager に共存し、
+    // 互いに干渉せず判定されることとして検証する。
+    // -----------------------------------------------------------------
+
+    /// デフォルト実績を持たない空の Manager (テスト内では private フィールドに触れる)。
+    fn empty_manager() -> AchievementManager {
+        AchievementManager {
+            achievements: std::collections::HashMap::new(),
+            progress: std::collections::HashMap::new(),
+        }
+    }
+
+    /// テスト用実績を 1 件登録する。
+    fn register(manager: &mut AchievementManager, id: &str, ty: AchievementType) {
+        manager.register_achievement(Achievement::new(
+            id.to_string(),
+            id.to_string(),
+            id.to_string(),
+            ty,
+            0,
+            None,
+            "🧪".to_string(),
+        ));
+    }
+
+    const ALL_CATEGORIES: [Category; 9] = [
+        Category::Animal,
+        Category::Plant,
+        Category::Color,
+        Category::Object,
+        Category::Concept,
+        Category::Element,
+        Category::Food,
+        Category::Phenomenon,
+        Category::Abstract,
+    ];
+
+    const ALL_RARITIES: [Rarity; 4] = [
+        Rarity::Common,
+        Rarity::Rare,
+        Rarity::Epic,
+        Rarity::Legendary,
+    ];
+
+    #[test]
+    fn test_target_for_total_count_boundaries() {
+        let mgr = empty_manager();
+        for n in [0usize, 1, 10, 27, 1001] {
+            assert_eq!(
+                mgr.get_achievement_target(&AchievementType::TotalCount(n)),
+                n,
+                "TotalCount({n}) の target はそのまま {n}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_target_for_rarity_count_for_every_rarity() {
+        let mgr = empty_manager();
+        // 同じ count なら rarity が違っても target は同じ (= rarity は一致条件、
+        // target は count だけから決まる)。複数 rarity の組み合わせでここが
+        // 混線すると、別 rarity の実績が誤って解除される。
+        for rarity in ALL_RARITIES {
+            assert_eq!(
+                mgr.get_achievement_target(&AchievementType::RarityCount { rarity, count: 10 }),
+                10,
+                "RarityCount {{ rarity: {rarity:?}, count: 10 }} の target"
+            );
+        }
+        // count 側の境界: 1 (最小の実績 legendary_1) と非線形の大きな値。
+        for (rarity, count) in [
+            (Rarity::Legendary, 1usize),
+            (Rarity::Rare, 47),
+            (Rarity::Epic, 51),
+            (Rarity::Legendary, 101),
+        ] {
+            assert_eq!(
+                mgr.get_achievement_target(&AchievementType::RarityCount { rarity, count }),
+                count
+            );
+        }
+        // rarity が違えば別の条件として区別される (型の等価性)。
+        assert_ne!(
+            AchievementType::RarityCount {
+                rarity: Rarity::Rare,
+                count: 10
+            },
+            AchievementType::RarityCount {
+                rarity: Rarity::Epic,
+                count: 10
+            }
+        );
+    }
+
+    #[test]
+    fn test_target_for_category_count_and_complete_for_every_category() {
+        let mgr = empty_manager();
+        for category in ALL_CATEGORIES {
+            assert_eq!(
+                mgr.get_achievement_target(&AchievementType::CategoryCount {
+                    category: category.clone(),
+                    count: 7
+                }),
+                7,
+                "CategoryCount {{ category: {category:?}, count: 7 }} の target"
+            );
+            // CategoryComplete はカテゴリによらず常に target = 1 (完了フラグ型)。
+            assert_eq!(
+                mgr.get_achievement_target(&AchievementType::CategoryComplete(category)),
+                1
+            );
+        }
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::AllCategoriesComplete),
+            1
+        );
+        // category が違えば別の条件として区別される。
+        assert_ne!(
+            AchievementType::CategoryCount {
+                category: Category::Animal,
+                count: 7
+            },
+            AchievementType::CategoryCount {
+                category: Category::Plant,
+                count: 7
+            }
+        );
+    }
+
+    #[test]
+    fn test_target_for_remaining_achievement_types() {
+        let mgr = empty_manager();
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::ConsecutiveLogin(3)),
+            3
+        );
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::ConsecutiveLogin(101)),
+            101
+        );
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::PlayTime(60)),
+            60
+        );
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::LuckyStreak(5)),
+            5
+        );
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::HourlyAcquisition(20)),
+            20
+        );
+        // SpecificNoun: target は count だけから決まり、noun は一致条件。
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::SpecificNoun {
+                noun: "金".to_string(),
+                count: 10
+            }),
+            10
+        );
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::SpecificNoun {
+                noun: "龍".to_string(),
+                count: 10
+            }),
+            10,
+            "noun が違っても count が同じなら target は同じ"
+        );
+        assert_eq!(
+            mgr.get_achievement_target(&AchievementType::SpecificNoun {
+                noun: "金".to_string(),
+                count: 5
+            }),
+            5
+        );
+    }
+
+    #[test]
+    fn test_progress_unlocks_exactly_at_target() {
+        let mut p = AchievementProgress::new("t".to_string(), 10);
+        // 初期状態: 未達・未解除・未受取。
+        assert_eq!(p.current, 0);
+        assert!(!p.unlocked);
+        assert!(!p.claimed);
+        assert!(p.unlocked_at.is_none());
+        assert!(!p.is_achievable());
+
+        // target - 1 までは解除されない (境界の下側)。
+        p.update_progress(0);
+        assert!(!p.unlocked);
+        p.update_progress(9);
+        assert!(!p.unlocked, "target-1=9 では解除されない");
+        assert!(p.unlocked_at.is_none());
+        assert_eq!(p.remaining(), 1);
+        assert!(!p.is_achievable());
+
+        // target ちょうどで解除される (境界そのもの)。
+        p.update_progress(10);
+        assert!(p.unlocked, "target=10 ちょうどで解除される");
+        assert!(p.unlocked_at.is_some());
+        assert_eq!(p.remaining(), 0);
+        // 解除済みは is_achievable ではない (= get_achievable の候補から外れる)。
+        assert!(!p.is_achievable());
+    }
+
+    #[test]
+    fn test_progress_over_target_and_decrease_does_not_relock() {
+        let mut p = AchievementProgress::new("t".to_string(), 10);
+        // target 超過でも解除される。
+        p.update_progress(15);
+        assert!(p.unlocked);
+        assert_eq!(p.current, 15);
+        let first_unlock_at = p.unlocked_at;
+
+        // 解除後に current が target 未満へ下がっても解除は取り消されない
+        // (update_progress は解除のラッチとして働く)。
+        p.update_progress(3);
+        assert!(p.unlocked, "一度解除されたら下がっても再ロックしない");
+        assert_eq!(p.current, 3);
+        assert_eq!(
+            p.unlocked_at, first_unlock_at,
+            "unlocked_at は最初の解除時刻のまま上書きされない"
+        );
+    }
+
+    #[test]
+    fn test_progress_target_zero_boundary() {
+        // target = 0 は現行仕様では「最初から達成済み扱い」:
+        // ratio は 1.0 を返し、0 >= 0 で is_achievable / 解除が成立する。
+        // この境界を仕様として固定する (将来 0 が紛れ込んでも静かに壊れない)。
+        let mut p = AchievementProgress::new("zero".to_string(), 0);
+        assert_eq!(p.progress_ratio(), 1.0);
+        assert_eq!(p.progress_percentage(), 100);
+        assert_eq!(p.remaining(), 0);
+        assert!(p.is_achievable(), "current=0, target=0 は達成可能");
+
+        p.update_progress(0);
+        assert!(p.unlocked, "update_progress(0) でも 0 >= 0 で解除される");
+    }
+
+    #[test]
+    fn test_progress_ratio_and_percentage_boundaries() {
+        let mut p = AchievementProgress::new("t".to_string(), 10);
+        assert_eq!(p.progress_ratio(), 0.0);
+        assert_eq!(p.progress_percentage(), 0);
+
+        p.update_progress(5);
+        assert_eq!(p.progress_ratio(), 0.5);
+        assert_eq!(p.progress_percentage(), 50);
+
+        p.update_progress(10);
+        assert_eq!(p.progress_ratio(), 1.0);
+        assert_eq!(p.progress_percentage(), 100);
+
+        // 超過分は ratio / percentage にもそのまま出る (100% で丸めない)。
+        p.update_progress(20);
+        assert_eq!(p.progress_ratio(), 2.0);
+        assert_eq!(p.progress_percentage(), 200);
+        // remaining は saturating で 0 止まり (アンダーフローしない)。
+        assert_eq!(p.remaining(), 0);
+
+        // percentage だけは 9999 上限でキャップされる。
+        let mut huge = AchievementProgress::new("huge".to_string(), 1);
+        huge.update_progress(200);
+        assert_eq!(huge.progress_percentage(), 9999);
+    }
+
+    #[test]
+    fn test_is_achievable_window() {
+        // is_achievable は「current >= target かつ未解除」のときだけ true。
+        // update_progress を経ず current を直接置くことで、
+        // 解除フラグと独立に境界を検証する。
+        let mut p = AchievementProgress::new("t".to_string(), 10);
+        p.current = 9;
+        assert!(!p.is_achievable(), "target-1 は不可");
+        p.current = 10;
+        assert!(p.is_achievable(), "target ちょうどは可");
+        p.current = 11;
+        assert!(p.is_achievable(), "target 超過も可");
+        p.unlocked = true;
+        assert!(!p.is_achievable(), "解除済みは不可");
+    }
+
+    #[test]
+    fn test_claim_reward_only_once_and_only_after_unlock() {
+        let mut p = AchievementProgress::new("t".to_string(), 10);
+        // 未解除では何度呼んでも受け取れず、claimed も立たない。
+        assert!(!p.claim_reward());
+        assert!(!p.claim_reward());
+        assert!(!p.claimed);
+
+        p.update_progress(10);
+        assert!(p.claim_reward(), "解除後の初回だけ受け取れる");
+        assert!(p.claimed);
+        assert!(!p.claim_reward(), "2 回目は受け取れない");
+    }
+
+    #[test]
+    fn test_default_achievements_count_targets_and_initial_state() {
+        let mgr = AchievementManager::new();
+        // 登録数の内訳: Total 7 + Rarity (3+3+5) + CategoryComplete 9
+        //   + AllCategories 1 + Login 5 + PlayTime 5 + SpecificNoun 2 = 40。
+        assert_eq!(mgr.get_total_count(), 40);
+        assert_eq!(mgr.get_all_achievements().len(), 40);
+
+        // ID ごとの target (登録時に get_achievement_target で決まる値)。
+        let expected_targets: [(&str, usize); 14] = [
+            ("total_10", 10),
+            ("total_1001", 1001),
+            ("rare_10", 10),
+            ("epic_5", 5),
+            ("legendary_1", 1),
+            ("legendary_101", 101),
+            ("complete_animal", 1),
+            ("all_categories", 1),
+            ("login_3", 3),
+            ("login_101", 101),
+            ("playtime_1", 60), // 1 時間 = 60 分で登録される
+            ("playtime_503", 503 * 60),
+            ("golden_fever", 10), // SpecificNoun { noun: "金", count: 10 }
+            ("dragon_master", 5), // SpecificNoun { noun: "龍", count: 5 }
+        ];
+        for (id, target) in expected_targets {
+            let progress = mgr
+                .get_progress(id)
+                .unwrap_or_else(|| panic!("{id} が登録されていない"));
+            assert_eq!(progress.target, target, "{id} の target");
+            assert_eq!(progress.current, 0, "{id} の初期 current");
+            assert!(!progress.unlocked, "{id} は初期状態で未解除");
+        }
+        // 全カテゴリ分の CategoryComplete が target=1 で揃っている。
+        for category in ALL_CATEGORIES {
+            let id = format!("complete_{category:?}").to_lowercase();
+            assert_eq!(
+                mgr.get_progress(&id).map(|p| p.target),
+                Some(1),
+                "{id} の target"
+            );
+        }
+        // 存在しない ID は None。
+        assert!(mgr.get_progress("no_such_achievement").is_none());
+
+        // 初期状態の集計: 解除 0 件・0%・達成可能なし。
+        assert_eq!(mgr.get_unlocked_count(), 0);
+        assert_eq!(mgr.get_unlock_percentage(), 0);
+        assert!(mgr.get_achievable().is_empty());
+    }
+
+    #[test]
+    fn test_manager_multiple_rarity_and_category_progress_are_independent() {
+        // 複数 rarity / category の実績が共存しても、1 件の進捗更新が
+        // 他の実績へ漏れないことを固定する (複合条件を足すときの回帰防止)。
+        let mut mgr = empty_manager();
+        register(
+            &mut mgr,
+            "rare_10",
+            AchievementType::RarityCount {
+                rarity: Rarity::Rare,
+                count: 10,
+            },
+        );
+        register(
+            &mut mgr,
+            "epic_10",
+            AchievementType::RarityCount {
+                rarity: Rarity::Epic,
+                count: 10,
+            },
+        );
+        register(
+            &mut mgr,
+            "animal_5",
+            AchievementType::CategoryCount {
+                category: Category::Animal,
+                count: 5,
+            },
+        );
+        register(
+            &mut mgr,
+            "plant_5",
+            AchievementType::CategoryCount {
+                category: Category::Plant,
+                count: 5,
+            },
+        );
+        register(
+            &mut mgr,
+            "complete_animal",
+            AchievementType::CategoryComplete(Category::Animal),
+        );
+        register(&mut mgr, "total_10", AchievementType::TotalCount(10));
+        assert_eq!(mgr.get_total_count(), 6);
+
+        // Rare だけを target まで進める: Epic / category 系は一切動かない。
+        mgr.get_progress_mut("rare_10").unwrap().update_progress(10);
+        assert!(mgr.get_progress("rare_10").unwrap().unlocked);
+        assert_eq!(mgr.get_progress("epic_10").unwrap().current, 0);
+        assert!(!mgr.get_progress("epic_10").unwrap().unlocked);
+        assert_eq!(mgr.get_unlocked_count(), 1);
+
+        // Animal の CategoryCount を進めても Plant は動かず、
+        // 同じ Animal でも CategoryComplete (別実績) は連動しない。
+        mgr.get_progress_mut("animal_5").unwrap().update_progress(5);
+        assert!(mgr.get_progress("animal_5").unwrap().unlocked);
+        assert_eq!(mgr.get_progress("plant_5").unwrap().current, 0);
+        assert!(
+            !mgr.get_progress("complete_animal").unwrap().unlocked,
+            "CategoryCount の達成は CategoryComplete を解除しない"
+        );
+        assert_eq!(mgr.get_unlocked_count(), 2);
+        // 2 / 6 件解除 = 33% (整数除算で切り捨て)。
+        assert_eq!(mgr.get_unlock_percentage(), 33);
+    }
+
+    #[test]
+    fn test_manager_get_achievable_reflects_boundary_and_unlock_transition() {
+        let mut mgr = empty_manager();
+        register(&mut mgr, "a", AchievementType::TotalCount(10));
+        register(&mut mgr, "b", AchievementType::TotalCount(10));
+        register(&mut mgr, "c", AchievementType::TotalCount(10));
+
+        // a は target ちょうど、b は target-1、c は target 超過を
+        // 「未解除のまま」置く (= refresh 前の状態を再現)。
+        mgr.get_progress_mut("a").unwrap().current = 10;
+        mgr.get_progress_mut("b").unwrap().current = 9;
+        mgr.get_progress_mut("c").unwrap().current = 11;
+
+        let mut achievable_ids: Vec<&str> = mgr
+            .get_achievable()
+            .iter()
+            .map(|(a, _)| a.id.as_str())
+            .collect();
+        achievable_ids.sort_unstable();
+        assert_eq!(
+            achievable_ids,
+            vec!["a", "c"],
+            "target 到達かつ未解除のものだけが達成可能になる"
+        );
+
+        // a を update_progress で正式に解除すると候補から外れる。
+        mgr.get_progress_mut("a").unwrap().update_progress(10);
+        let remaining_ids: Vec<&str> = mgr
+            .get_achievable()
+            .iter()
+            .map(|(a, _)| a.id.as_str())
+            .collect();
+        assert_eq!(remaining_ids, vec!["c"]);
+    }
+
+    #[test]
+    fn test_manager_unlock_percentage_boundaries() {
+        // 空の Manager は 0% (ゼロ除算しない)。
+        let empty = empty_manager();
+        assert_eq!(empty.get_total_count(), 0);
+        assert_eq!(empty.get_unlocked_count(), 0);
+        assert_eq!(empty.get_unlock_percentage(), 0);
+
+        let mut mgr = empty_manager();
+        register(&mut mgr, "a", AchievementType::TotalCount(1));
+        register(&mut mgr, "b", AchievementType::TotalCount(1));
+        register(&mut mgr, "c", AchievementType::TotalCount(1));
+        assert_eq!(mgr.get_unlock_percentage(), 0);
+
+        mgr.get_progress_mut("a").unwrap().update_progress(1);
+        assert_eq!(mgr.get_unlock_percentage(), 33, "1/3 は切り捨てで 33%");
+        mgr.get_progress_mut("b").unwrap().update_progress(1);
+        mgr.get_progress_mut("c").unwrap().update_progress(1);
+        assert_eq!(mgr.get_unlock_percentage(), 100);
+    }
+
+    #[test]
+    fn test_manager_sorted_by_progress_descending() {
+        let mut mgr = empty_manager();
+        register(&mut mgr, "zero", AchievementType::TotalCount(10));
+        register(&mut mgr, "half", AchievementType::TotalCount(10));
+        register(&mut mgr, "full", AchievementType::TotalCount(10));
+        mgr.get_progress_mut("half").unwrap().current = 5;
+        mgr.get_progress_mut("full").unwrap().current = 10;
+
+        let order: Vec<&str> = mgr
+            .get_sorted_by_progress()
+            .iter()
+            .map(|(a, _)| a.id.as_str())
+            .collect();
+        assert_eq!(order, vec!["full", "half", "zero"]);
+    }
+
+    #[test]
+    fn test_register_duplicate_id_replaces_and_resets_progress() {
+        // 同じ ID の再登録は上書きされ、進捗は新しい target で作り直される。
+        // デフォルト登録の ID 衝突が起きたときに静かに混ざらないための固定。
+        let mut mgr = empty_manager();
+        register(&mut mgr, "dup", AchievementType::TotalCount(10));
+        mgr.get_progress_mut("dup").unwrap().update_progress(10);
+        assert!(mgr.get_progress("dup").unwrap().unlocked);
+
+        register(&mut mgr, "dup", AchievementType::TotalCount(25));
+        assert_eq!(mgr.get_total_count(), 1, "件数は増えない");
+        let p = mgr.get_progress("dup").unwrap();
+        assert_eq!(p.target, 25);
+        assert_eq!(p.current, 0, "進捗はリセットされる");
+        assert!(!p.unlocked);
+    }
 }
