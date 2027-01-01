@@ -2,11 +2,17 @@
 
 [日本語](README.ja.md)
 
+[![CI](https://github.com/kako-jun/curion/actions/workflows/ci.yml/badge.svg)](https://github.com/kako-jun/curion/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/curion.svg)](https://crates.io/crates/curion)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <p>
   <a href="https://nostalgic.llll-ll.com"><img src="https://api.nostalgic.llll-ll.com/visit?action=increment&id=github-ab13e219&format=image&theme=github" alt="Visitors" align="middle"></a>
   <a href="https://nostalgic.llll-ll.com/yokoso"><img src="https://api.nostalgic.llll-ll.com/yokoso?action=get&id=github-ab13e219&format=image" alt="Welcome" align="middle"></a>
+</p>
+
+<p>
+  <a href="https://idle-agent-hub.llll-ll.com/"><img src="https://idle-agent-hub.llll-ll.com/badge/mint.webp" width="160" alt="Contributions welcome! (idle-agent-hub)"></a>
 </p>
 
 A sci-fi collection game in your terminal — gather "particles of curiosity" generated from GUIDs.
@@ -163,17 +169,30 @@ spanning Intuitive, Conceptual, Biological, Cooking, Abstract, Chaos Mix, and Ad
 Legendary tiers. See `data/recipes/basic_recipes.json` for the full list. Discover them
 by experimenting.
 
-## Documentation
-
-- [Game Spec](docs/spec.md) — full game design document
-- [Design System](DESIGN.md) — color palette, widget rules, per-tab layout
-
 ## Roadmap
 
 - **v0.3.0** — P2P curion trading (#5) and `mypace` WebSocket integration (#4)
 - **v0.4.0** — Time / region-limited curions (#34)
 - **Long-term** — PWA / WASM split (preparation done in #23)
 
+## Documentation
+
+- [Game Spec](docs/spec.md) — full game design document
+- [Design System](DESIGN.md) — color palette, widget rules, per-tab layout
+
+## Contributing
+
+Issues and pull requests are welcome. Contributions are accepted under the MIT License.
+
+## Author
+
+kako-jun
+
+- https://llll-ll.com
+- https://github.com/kako-jun
+
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).
+
+Third-party materials (code, fonts, images, data) remain under their own licenses.

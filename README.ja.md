@@ -2,11 +2,17 @@
 
 [English](README.md)
 
+[![CI](https://github.com/kako-jun/curion/actions/workflows/ci.yml/badge.svg)](https://github.com/kako-jun/curion/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/curion.svg)](https://crates.io/crates/curion)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <p>
   <a href="https://nostalgic.llll-ll.com"><img src="https://api.nostalgic.llll-ll.com/visit?action=increment&id=github-ab13e219&format=image&theme=github" alt="Visitors" align="middle"></a>
   <a href="https://nostalgic.llll-ll.com/yokoso"><img src="https://api.nostalgic.llll-ll.com/yokoso?action=get&id=github-ab13e219&format=image" alt="Welcome" align="middle"></a>
+</p>
+
+<p>
+  <a href="https://idle-agent-hub.llll-ll.com/"><img src="https://idle-agent-hub.llll-ll.com/badge/mint.webp" width="160" alt="Contributions welcome! (idle-agent-hub)"></a>
 </p>
 
 ターミナルで遊ぶSFコレクションゲーム — GUIDから生成される「興味を司る粒子」を集めよう。
@@ -160,17 +166,30 @@ SHA-256 ハッシュ
 直感系・概念系・生物系・料理系・抽象系・ごった煮系・高位レジェンダリー系をカバー。
 全リストは `data/recipes/basic_recipes.json` を参照。実験して発見してください。
 
-## ドキュメント
-
-- [ゲーム仕様書](docs/spec.md) — 詳細なゲーム設計ドキュメント
-- [デザインシステム](DESIGN.md) — カラーパレット / ウィジェットルール / タブ別レイアウト
-
 ## ロードマップ
 
 - **v0.3.0** — Nostr リレー経由のP2Pキュリオントレード（#5）と `mypace` WebSocket 連携（#4）
 - **v0.4.0** — 時間 / 地域限定キュリオン（#34）
 - **長期** — PWA / WASM 分離（#23 で下準備完了）
 
+## ドキュメント
+
+- [ゲーム仕様書](docs/spec.md) — 詳細なゲーム設計ドキュメント
+- [デザインシステム](DESIGN.md) — カラーパレット / ウィジェットルール / タブ別レイアウト
+
+## コントリビューション
+
+Issue と Pull Request を歓迎します。コントリビューションは MIT License で受け付けます。
+
+## 作者
+
+kako-jun
+
+- https://llll-ll.com
+- https://github.com/kako-jun
+
 ## ライセンス
 
-MIT
+MIT（[LICENSE](LICENSE)）
+
+同梱する第三者の素材（コード・フォント・画像・データ）には、それぞれのライセンスが適用されます。
