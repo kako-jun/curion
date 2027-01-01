@@ -4,6 +4,11 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+<p>
+  <a href="https://nostalgic.llll-ll.com"><img src="https://api.nostalgic.llll-ll.com/visit?action=increment&id=github-ab13e219&format=image&theme=github" alt="Visitors" align="middle"></a>
+  <a href="https://nostalgic.llll-ll.com/yokoso"><img src="https://api.nostalgic.llll-ll.com/yokoso?action=get&id=github-ab13e219&format=image" alt="Welcome" align="middle"></a>
+</p>
+
 ターミナルで遊ぶSFコレクションゲーム — GUIDから生成される「興味を司る粒子」を集めよう。
 
 ## なぜ curion?
