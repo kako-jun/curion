@@ -2,9 +2,7 @@
 
 [日本語](README.ja.md)
 
-[![CI](https://github.com/kako-jun/curion/actions/workflows/ci.yml/badge.svg)](https://github.com/kako-jun/curion/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/curion.svg)](https://crates.io/crates/curion)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/kako-jun/curion/actions/workflows/ci.yml/badge.svg)](https://github.com/kako-jun/curion/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/curion.svg)](https://crates.io/crates/curion) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <p>
   <a href="https://nostalgic.llll-ll.com"><img src="https://api.nostalgic.llll-ll.com/visit?action=increment&id=github-ab13e219&format=image&theme=github" alt="Visitors" align="middle"></a>
